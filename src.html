@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>המפה שלי</title>
+<style>
+/*LEAFLET_CSS*/
+:root{--accent:#0b7a75;--bg:#fff;--text:#202124;--muted:#666;--line:#e4e4e4;--shadow:0 2px 10px #0004}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font-family:system-ui,Arial,sans-serif;color:var(--text)}
+#map{position:fixed;inset:0;direction:ltr}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+[hidden]{display:none!important}
+#side{position:fixed;z-index:1000;top:10px;right:10px;width:390px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);display:flex;flex-direction:column;gap:8px;pointer-events:none}
+#side>*{pointer-events:auto}
+.box{background:var(--bg);border-radius:14px;box-shadow:var(--shadow)}
+.row{display:flex;align-items:center;gap:6px;padding:6px}
+.row input{flex:1;min-width:0;border:0;outline:0;padding:9px}
+.icon{font-size:20px;padding:6px 10px;border-radius:50%}
+.icon:hover,.item:hover{background:#f1f3f4}
+.list{overflow:auto;max-height:45vh}
+.item{display:block;width:100%;text-align:start;padding:10px 14px;border-top:1px solid var(--line)}
+.item small{display:block;color:var(--muted)}
+#chips{display:flex;gap:6px;overflow-x:auto;flex-shrink:0;padding:2px}
+.chip{background:var(--bg);box-shadow:var(--shadow);border-radius:20px;padding:7px 13px;white-space:nowrap}
+#card{overflow:auto;min-height:0}
+#card h2{margin:0;font-size:20px}
+.pad{padding:14px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.btn{border:1px solid var(--line);border-radius:20px;padding:7px 14px;background:var(--bg)}
+.btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+#tools{position:fixed;z-index:1000;left:8px;bottom:100px;display:flex;flex-direction:column;gap:10px}
+#tools button{width:46px;height:46px;background:var(--bg);border-radius:50%;box-shadow:var(--shadow);font-size:20px}
+#toast{position:fixed;z-index:2000;bottom:30px;left:50%;transform:translateX(-50%);background:#323232;color:#fff;padding:10px 16px;border-radius:8px;max-width:90%}
+@media(max-width:600px){
+  #side{left:10px;width:auto}
+  #card{max-height:38vh}
+}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="side">
+  <div class="box" id="searchBox">
+    <form class="row" id="searchForm">
+      <button type="button" class="icon" id="savedBtn" title="מקומות שמורים" aria-label="מקומות שמורים">☰</button>
+      <input id="q" placeholder="חיפוש במפה" autocomplete="off" aria-label="חיפוש במפה">
+      <button class="icon" title="חיפוש" aria-label="חיפוש">🔍</button>
+      <button type="button" class="icon" id="dirBtn" title="מסלול" aria-label="מסלול">🧭</button>
+    </form>
+    <div class="list" id="results"></div>
+  </div>
+
+  <div class="box" id="dirBox" hidden>
+    <div class="row">
+      <button class="icon" data-mode="car" title="ברכב" aria-label="ברכב">🚗</button>
+      <button class="icon" data-mode="foot" title="ברגל" aria-label="ברגל">🚶</button>
+      <button class="icon" data-mode="bike" title="באופניים" aria-label="באופניים">🚲</button>
+      <span style="flex:1"></span>
+      <button class="icon" id="swap" title="החלפה" aria-label="החלפה">⇅</button>
+      <button class="icon" id="closeDir" title="סגירה" aria-label="סגירה">✕</button>
+    </div>
+    <div class="row">🟢<input id="from" placeholder="מאיפה? (אפשר גם ללחוץ על המפה)" autocomplete="off"></div>
+    <div class="row">📍<input id="to" placeholder="לאן?" autocomplete="off"></div>
+    <div class="list" id="dirResults"></div>
+  </div>
+
+  <div id="chips"></div>
+  <div class="box" id="card" hidden></div>
+</div>
+
+<div id="tools">
+  <button id="layerBtn" title="לוויין / מפה" aria-label="לוויין או מפה">🛰️</button>
+  <button id="locBtn" title="המיקום שלי" aria-label="המיקום שלי">◎</button>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script>/*LEAFLET_JS*/</script>
+<script>
+// ===== הגדרות שקל לשנות =====
+const CONFIG = {
+  start: [31.778, 35.22], zoom: 9,
+  color: '#0b7a75',
+  categories: [
+    ['🍽️ מסעדות','amenity','restaurant'], ['☕ בתי קפה','amenity','cafe'],
+    ['⛽ דלק','amenity','fuel'], ['🅿️ חניה','amenity','parking'],
+    ['🛒 סופר','shop','supermarket'], ['💊 בתי מרקחת','amenity','pharmacy'],
+  ],
+};
+
+const $ = s => document.querySelector(s);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+
+const map = L.map('map', {zoomControl: false}).setView(CONFIG.start, CONFIG.zoom);
+L.control.zoom({position: 'bottomleft'}).addTo(map);
+L.control.scale({imperial: false, position: 'bottomright'}).addTo(map);
+const streets = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+  {maxZoom: 20, attribution: '© OpenStreetMap © CARTO'}).addTo(map);
+const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  {maxZoom: 19, attribution: 'Esri, Maxar, Earthstar Geographics'});
+const pins = L.layerGroup().addTo(map), route = L.layerGroup().addTo(map), me = L.layerGroup().addTo(map);
+
+let toastTimer;
+function toast(msg) {
+  $('#toast').textContent = msg; $('#toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').hidden = true, 3500);
+}
+async function getJSON(url, options) {
+  const r = await fetch(url, options);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+const marker = (p, color = '#d93025') =>
+  L.circleMarker([p.lat, p.lon], {radius: 9, color: '#fff', weight: 3, fillColor: color, fillOpacity: 1, bubblingMouseEvents: false});
+
+// ---- חיפוש ----
+function toPlace(f) {
+  const p = f.properties, [lon, lat] = f.geometry.coordinates;
+  const street = [p.street, p.housenumber].filter(Boolean).join(' ');
+  const name = p.name || street || p.city || 'נקודה במפה';
+  const sub = [...new Set([street, p.city, p.state, p.country])].filter(x => x && x !== name).join(', ');
+  return {name, sub, lat, lon};
+}
+async function search(text) {
+  const c = map.getCenter();
+  const data = await getJSON(`https://photon.komoot.io/api/?q=${encodeURIComponent(text)}&limit=6&lat=${c.lat}&lon=${c.lng}`);
+  return data.features.map(toPlace);
+}
+function showList(box, places, pick) {
+  box.replaceChildren(...places.map(p =>
+    el('button', {type: 'button', className: 'item', onclick: () => { box.replaceChildren(); pick(p); }}, p.name, el('small', {textContent: p.sub}))));
+}
+function autocomplete(input, box, pick, onType) {
+  let timer, seq = 0;
+  const run = async () => {
+    const mine = ++seq, text = input.value.trim();
+    if (text.length < 2) return box.replaceChildren();
+    try {
+      const places = await search(text);
+      if (mine !== seq) return; // הגיעה תשובה ישנה
+      showList(box, places, pick);
+      if (!places.length) box.replaceChildren(el('div', {className: 'item', textContent: 'לא נמצאו תוצאות'}));
+    } catch { toast('החיפוש לא זמין כרגע'); }
+  };
+  input.addEventListener('input', () => { onType?.(); seq++; clearTimeout(timer); timer = setTimeout(run, 350); });
+  return {run: () => { clearTimeout(timer); return run(); }, cancel: () => { seq++; clearTimeout(timer); box.replaceChildren(); }};
+}
+
+// ---- כרטיס מקום ושמורים ----
+const loadSaved = () => { try { return JSON.parse(localStorage.getItem('saved')) || []; } catch { return []; } };
+const samePlace = (a, b) => Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lon - b.lon) < 1e-5;
+
+function showPlace(p, move = true) {
+  if (move) map.setView([p.lat, p.lon], Math.max(map.getZoom(), 16));
+  pins.clearLayers(); marker(p).addTo(pins);
+  const isSaved = loadSaved().some(s => samePlace(s, p));
+  $('#card').replaceChildren(el('div', {className: 'pad'},
+    el('h2', {textContent: p.name}),
+    el('div', {textContent: p.sub || ''}),
+    el('small', {textContent: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, dir: 'ltr'}),
+    el('div', {className: 'actions'},
+      el('button', {className: 'btn on', textContent: '🧭 מסלול', onclick: () => openDirections(p)}),
+      el('button', {className: 'btn', textContent: isSaved ? '★ שמור' : '☆ שמירה', onclick: () => {
+        const list = loadSaved().filter(s => !samePlace(s, p));
+        if (!isSaved) list.push(p);
+        try { localStorage.setItem('saved', JSON.stringify(list)); } catch { return toast('הדפדפן לא מאפשר לשמור'); }
+        showPlace(p, false);
+      }}),
+      el('button', {className: 'btn', textContent: '🔗 שיתוף', onclick: async () => {
+        const url = `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`;
+        try { await navigator.clipboard.writeText(url); toast('הקישור הועתק'); } catch { prompt('העתקת הקישור:', url); }
+      }}),
+      el('button', {className: 'btn', textContent: 'סגירה', onclick: () => { $('#card').hidden = true; pins.clearLayers(); }}))));
+  $('#card').hidden = false;
+}
+
+const main = autocomplete($('#q'), $('#results'), p => { $('#q').value = p.name; showPlace(p); });
+$('#searchForm').addEventListener('submit', e => { e.preventDefault(); main.run(); });
+$('#savedBtn').onclick = () => {
+  const list = loadSaved();
+  if (!list.length) return toast('עדיין אין מקומות שמורים');
+  if ($('#results').childElementCount) return main.cancel();
+  main.cancel(); showList($('#results'), list, showPlace);
+};
+
+// ---- קטגוריות (מה יש בסביבה) ----
+let chipSeq = 0;
+for (const [label, key, value] of CONFIG.categories) {
+  $('#chips').append(el('button', {className: 'chip', textContent: label, onclick: async () => {
+    if (map.getZoom() < 14) map.setZoom(14, {animate: false});
+    const b = map.getBounds(), mine = ++chipSeq;
+    const query = `[out:json][timeout:20];nwr["${key}"="${value}"](${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()});out center 60;`;
+    toast('מחפש בסביבה…');
+    try {
+      const data = await getJSON('https://overpass-api.de/api/interpreter', {method: 'POST', body: new URLSearchParams({data: query})});
+      if (mine !== chipSeq) return;
+      pins.clearLayers(); route.clearLayers(); $('#card').hidden = true;
+      for (const item of data.elements) {
+        const t = item.tags || {};
+        const p = {lat: item.lat ?? item.center.lat, lon: item.lon ?? item.center.lon,
+          name: t['name:he'] || t.name || label,
+          sub: [t['addr:street'], t['addr:housenumber'], t.opening_hours && 'שעות: ' + t.opening_hours, t.phone].filter(Boolean).join(' ')};
+        marker(p, CONFIG.color).on('click', () => showPlace(p, false)).addTo(pins);
+      }
+      toast(data.elements.length ? `נמצאו ${data.elements.length} מקומות` : 'לא נמצאו מקומות באזור');
+    } catch { toast('החיפוש בסביבה לא זמין כרגע, כדאי לנסות שוב'); }
+  }}));
+}
+
+// ---- מסלולים ----
+const trip = {from: null, to: null, mode: 'car'};
+let routeSeq = 0;
+const ends = {};
+for (const side of ['from', 'to']) {
+  ends[side] = autocomplete($('#' + side), $('#dirResults'),
+    p => setEnd(side, p),
+    () => { trip[side] = null; clearRoute(); });
+  $('#' + side).addEventListener('keydown', e => { if (e.key === 'Enter') ends[side].run(); });
+}
+function clearRoute() { routeSeq++; route.clearLayers(); $('#card').hidden = true; }
+function setEnd(side, p) {
+  ends[side].cancel();
+  trip[side] = p; $('#' + side).value = p.name;
+  calcRoute();
+}
+function openDirections(to) {
+  main.cancel(); clearRoute(); pins.clearLayers();
+  $('#searchBox').hidden = true; $('#chips').hidden = true; $('#dirBox').hidden = false;
+  if (to) setEnd('to', to);
+}
+function closeDirections() {
+  clearRoute(); trip.from = trip.to = null; $('#from').value = $('#to').value = ''; $('#dirResults').replaceChildren();
+  $('#searchBox').hidden = false; $('#chips').hidden = false; $('#dirBox').hidden = true;
+}
+
+const fmtTime = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} דק׳` : `${Math.floor(m / 60)} שע׳ ${m % 60} דק׳`; };
+const fmtDist = m => m < 1000 ? `${Math.round(m)} מ׳` : `${(m / 1000).toFixed(1)} ק״מ`;
+function stepText(s) {
+  const {type, modifier, exit} = s.maneuver;
+  const on = s.name ? ` ב${s.name}` : '';
+  const turn = {left: 'שמאלה', right: 'ימינה', 'slight left': 'קלות שמאלה', 'slight right': 'קלות ימינה',
+    'sharp left': 'חדה שמאלה', 'sharp right': 'חדה ימינה'}[modifier];
+  if (type === 'depart') return 'יוצאים לדרך' + on;
+  if (type === 'arrive') return 'הגעת ליעד';
+  if (type.includes('roundabout') || type === 'rotary') return `בכיכר${exit ? `, יציאה ${exit}` : ''}${on}`;
+  if (modifier === 'uturn') return 'פניית פרסה' + on;
+  if (turn) return `פנייה ${turn}${on}`;
+  return 'ממשיכים ישר' + on;
+}
+async function calcRoute() {
+  const {from, to, mode} = trip;
+  clearRoute();
+  for (const [p, color] of [[from, '#188038'], [to, '#d93025']]) if (p) marker(p, color).addTo(route);
+  if (!from || !to) { const p = from || to; if (p) map.setView([p.lat, p.lon], Math.max(map.getZoom(), 13)); return; }
+  const mine = routeSeq;
+  try {
+    const data = await getJSON(`https://routing.openstreetmap.de/routed-${mode}/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson&steps=true&alternatives=true`);
+    if (mine !== routeSeq) return;
+    drawRoutes(data.routes, 0, true);
+  } catch { if (mine === routeSeq) toast('לא הצלחתי לחשב מסלול'); }
+}
+function drawRoutes(routes, chosen, fit) {
+  route.clearLayers();
+  const order = routes.map((_, i) => i).sort(a => a === chosen ? 1 : -1);
+  for (const i of order) {
+    L.geoJSON(routes[i].geometry, {style: {color: i === chosen ? CONFIG.color : '#9aa0a6', weight: i === chosen ? 7 : 5}, bubblingMouseEvents: false})
+      .on('click', () => drawRoutes(routes, i)).addTo(route);
+  }
+  marker(trip.from, '#188038').addTo(route); marker(trip.to).addTo(route);
+  const r = routes[chosen];
+  $('#card').replaceChildren(
+    el('div', {className: 'pad'},
+      el('h2', {textContent: `${fmtTime(r.duration)} · ${fmtDist(r.distance)}`}),
+      el('div', {className: 'actions'}, ...(routes.length > 1 ? routes.map((x, i) =>
+        el('button', {className: 'btn' + (i === chosen ? ' on' : ''), textContent: `דרך ${i + 1}: ${fmtTime(x.duration)}`, onclick: () => drawRoutes(routes, i)})) : []))),
+    ...r.legs[0].steps.map(s => el('button', {className: 'item', onclick: () => map.setView([s.maneuver.location[1], s.maneuver.location[0]], 17)},
+      stepText(s), el('small', {textContent: s.distance ? fmtDist(s.distance) : ''}))));
+  $('#card').hidden = false;
+  if (fit) {
+    const wide = innerWidth > 600;
+    map.fitBounds(L.geoJSON(r.geometry).getBounds(), {paddingTopLeft: [70, wide ? 30 : $('#side').offsetHeight + 20], paddingBottomRight: [wide ? 420 : 30, 40]});
+  }
+}
+function showMode() { document.querySelectorAll('[data-mode]').forEach(b => b.style.background = b.dataset.mode === trip.mode ? '#cde9e7' : ''); }
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { trip.mode = b.dataset.mode; showMode(); calcRoute(); });
+showMode();
+$('#dirBtn').onclick = () => openDirections();
+$('#closeDir').onclick = closeDirections;
+$('#swap').onclick = () => {
+  ends.from.cancel(); ends.to.cancel();
+  [trip.from, trip.to] = [trip.to, trip.from];
+  [$('#from').value, $('#to').value] = [$('#to').value, $('#from').value];
+  calcRoute();
+};
+
+// ---- לחיצה על המפה ----
+let clickSeq = 0;
+map.on('click', async e => {
+  const {lat, lng: lon} = e.latlng.wrap(), mine = ++clickSeq;
+  let p = {name: 'נקודה במפה', sub: '', lat, lon};
+  try {
+    const data = await getJSON(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}`);
+    if (data.features[0]) p = {...toPlace(data.features[0]), lat, lon};
+  } catch { /* נשארים עם הקואורדינטות */ }
+  if (mine !== clickSeq) return;
+  main.cancel();
+  if ($('#dirBox').hidden) showPlace(p, false);
+  else setEnd(trip.from ? 'to' : 'from', p);
+});
+
+// ---- שכבות ומיקום ----
+$('#layerBtn').onclick = () => {
+  const sat = map.hasLayer(satellite);
+  map.removeLayer(sat ? satellite : streets); (sat ? streets : satellite).addTo(map);
+  $('#layerBtn').textContent = sat ? '🛰️' : '🗺️';
+};
+$('#locBtn').onclick = () => map.locate({setView: true, maxZoom: 16, enableHighAccuracy: true});
+map.on('locationfound', e => {
+  me.clearLayers();
+  L.circle(e.latlng, {radius: e.accuracy, weight: 1, interactive: false}).addTo(me);
+  marker({lat: e.latlng.lat, lon: e.latlng.lng}, '#1a73e8').addTo(me);
+  if (!$('#dirBox').hidden && !trip.from) setEnd('from', {name: 'המיקום שלי', sub: '', lat: e.latlng.lat, lon: e.latlng.lng});
+});
+map.on('locationerror', () => toast('אין גישה למיקום. צריך לאשר בדפדפן'));
+</script>
+</body>
+</html>
