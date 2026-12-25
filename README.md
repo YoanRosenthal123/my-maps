@@ -1,7 +1,7 @@
 # המפה שלי
 
-אפליקציית מפות בעברית. פותחים את `index.html` בדפדפן (צריך אינטרנט).
+אפליקציית מפות בעברית. https://yoanrosenthal123.github.io/my-maps/
 
 עורכים את `src.html` ואז מריצים `python3 build.py`.
 
-שירותים: מפה CARTO/OpenStreetMap, לוויין Esri, חיפוש Photon, מסלולים OSRM (FOSSGIS), בסביבה Overpass.
+שירותים: מפה OpenStreetMap, לוויין Esri, חיפוש Photon, מסלולים OSRM (FOSSGIS), בסביבה Overpass.

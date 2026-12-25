@@ -763,8 +763,8 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const map = L.map('map', {zoomControl: false}).setView(CONFIG.start, CONFIG.zoom);
 L.control.zoom({position: 'bottomleft'}).addTo(map);
 L.control.scale({imperial: false, position: 'bottomright'}).addTo(map);
-const streets = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-  {maxZoom: 20, attribution: '© OpenStreetMap © CARTO'}).addTo(map);
+const streets = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
 const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
   {maxZoom: 19, attribution: 'Esri, Maxar, Earthstar Geographics'});
 const pins = L.layerGroup().addTo(map), route = L.layerGroup().addTo(map), me = L.layerGroup().addTo(map);
